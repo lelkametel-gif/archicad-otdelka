@@ -46,6 +46,7 @@ fill fillMark
 allMarkH = 0
 basis = TextSize * PTM
 dim drr[], dBasis[]
+dim compX[], compY[], compW[], compH[]
 curH = 0
 !!! порядок в столбике: номер, имя, тип пола (треугольник), площадь, категория, спец.
 dim ordComp[6]
@@ -124,6 +125,31 @@ for iComp=1 to 6  ! Подготовка текстовых блоков с вы
 		if szone[comp] <> "" then
 			if allMarkH < EPS and rr > EPS then curH = rr + basis/4
 			allMarkH = allMarkH + rr * 2 + basis / 2
+			!!! габариты надписи и её сохранённое смещение — для проверки, не наложатся ли надписи друг на друга
+			compX[comp] = compOffX[comp][of_mov]
+			compY[comp] = compOffY[comp][of_mov]
+			compW[comp] = tbWidth * PTM
+			compH[comp] = rr * 2
+		endif
+	endif
+next iComp
+
+!!! если сохранённые смещения ставят надписи друг на друга (например, площадь на 8 см выше имени) —
+!!! показываем столбик: он читаем при любых данных. Иначе — как сохранено (вариант расположения).
+overlapMarks = 0
+for iComp = 1 to 6
+	comp = ordComp[iComp]
+	if bZone[comp] and szone[comp] <> "" then
+		if abs(compX[comp]) > EPS or abs(compY[comp]) > EPS then
+			for jComp = 1 to 6
+				jj = ordComp[jComp]
+				if jj > comp and bZone[jj] and szone[jj] <> "" then
+					if abs(compX[jj]) > EPS or abs(compY[jj]) > EPS then
+						if abs(compX[comp] - compX[jj]) < 0.55 * (compW[comp] + compW[jj]) / 2 \
+							and abs(compY[comp] - compY[jj]) < 0.45 * (compH[comp] + compH[jj]) / 2 then overlapMarks = 1
+					endif
+				endif
+			next jComp
 		endif
 	endif
 next iComp
@@ -150,6 +176,8 @@ for iComp = 1 to 6
 		if comp = 2 and stampPlaced then compIsFree = 1
 		!!! «Надписи расставлены по местам»: каждая по своему смещению, в том числе нулевому
 		if bFreeLayout and stampPlaced then compIsFree = 1
+		!!! сохранённые смещения накладывают надписи друг на друга — показываем столбик (читаемо)
+		if overlapMarks then compIsFree = 0
 		place0 = not(compIsFree)
 		if place0 then
 			rot2 -SYMB_ROTANGLE
