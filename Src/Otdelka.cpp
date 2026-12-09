@@ -4099,18 +4099,37 @@ void DoArrangeStamps ()
 				dx1 != 6 || dx2 != 6 || dy1 != 6 || dy2 != 6) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
 			std::vector<double> ox = P.Vector ("compoffx"), oy = P.Vector ("compoffy");
 			if (ox.size () < 36 || oy.size () < 36) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
-			// [комп][вид] построчно, 6×6; смещение во всех видах одинаковое
-			auto set = [&] (int comp, double dx, double dy) {
-				for (int v = 0; v < 6; ++v) { ox[(size_t) ((comp - 1) * 6 + v)] = dx; oy[(size_t) ((comp - 1) * 6 + v)] = dy; }
-			};
+			// [комп][вид] построчно, 6×6. В каждом из 6 вариантов расположения — своя раскладка,
+			// чтобы переключение «варианта расположения» в ПМВ действительно меняло вид.
+			// Смещение — {вправо, вверх} вдоль осей здания, в долях basis.
+			struct Off { double r, u; };
+			Off lay[6][6];
+			auto setLay = [&] (int v, int comp, double r, double u) { lay[v][comp - 1] = { r, u }; };
+			// 1: как в томе АР — имя у стены, тип пола под ним, площадь в правом нижнем углу
+			setLay (0, 1, 0, 1.9); setLay (0, 2, 0, 0); setLay (0, 3, L.areaDx / basis, L.areaDy / basis);
+			setLay (0, 4, L.triDx / basis, L.triDy / basis); setLay (0, 5, 0, -4.2); setLay (0, 6, 0, -5.6);
+			// 2: столбик от маркера
+			setLay (1, 1, 0, 1.9); setLay (1, 2, 0, 0); setLay (1, 3, 0, -3.9); setLay (1, 4, 0, -2.1);
+			setLay (1, 5, 0, -5.7); setLay (1, 6, 0, -7.5);
+			// 3: тип пола справа от имени, площадь под именем
+			setLay (2, 1, 0, 1.9); setLay (2, 2, 0, 0); setLay (2, 3, 0, -2.4); setLay (2, 4, 3.0, 0);
+			setLay (2, 5, 0, -4.2); setLay (2, 6, 0, -5.6);
+			// 4: площадь справа, тип пола под площадью
+			setLay (3, 1, 0, 1.9); setLay (3, 2, 0, 0); setLay (3, 3, 4.6, 0); setLay (3, 4, 4.6, -2.1);
+			setLay (3, 5, 0, -4.2); setLay (3, 6, 0, -5.6);
+			// 5: имя и площадь — стопкой влево-вниз от маркера
+			setLay (4, 1, 0, 1.9); setLay (4, 2, 0, 0); setLay (4, 3, -3.0, -3.9); setLay (4, 4, -3.0, -2.1);
+			setLay (4, 5, 0, -4.2); setLay (4, 6, 0, -5.6);
+			// 6: стопка над маркером (имя, тип пола, площадь — вверх)
+			setLay (5, 1, 0, 1.9); setLay (5, 2, 0, 0); setLay (5, 3, 0, 5.2); setLay (5, 4, 0, 3.4);
+			setLay (5, 5, 0, -4.2); setLay (5, 6, 0, -5.6);
 			const double ca = std::cos (angle), sa = std::sin (angle);
-			auto up = [&] (int comp, double d) { set (comp, -d * sa, d * ca); };		// вдоль оси здания «вверх»
-			up (1, 1.9 * basis);				// номер помещения (если включён) — над именем
-			set (2, 0, 0);						// имя
-			set (4, L.triDx, L.triDy);			// номер пола в треугольнике
-			set (3, L.areaDx, L.areaDy);		// площадь
-			up (5, -4.2 * basis);				// категория, спец. — ниже треугольника
-			up (6, -5.6 * basis);
+			for (int v = 0; v < 6; ++v)
+				for (int comp = 1; comp <= 6; ++comp) {
+					const double r = lay[v][comp - 1].r * basis, u = lay[v][comp - 1].u * basis;
+					ox[(size_t) ((comp - 1) * 6 + v)] = r * ca - u * sa;		// вправо — вдоль оси здания
+					oy[(size_t) ((comp - 1) * 6 + v)] = r * sa + u * ca;		// вверх — вдоль оси здания
+				}
 			P.SetRealArray ("compoffx", ox, 6, 6);
 			P.SetRealArray ("compoffy", oy, 6, 6);
 			P.SetReal ("bFreeLayout", 1);
@@ -4129,6 +4148,9 @@ void DoArrangeStamps ()
 	lines.push_back (L"Расставить маркеры зон: выделено " + std::to_wstring (zones.size ()) + L", расставлено " + std::to_wstring (done) + L".");
 	lines.push_back (L"Имя — у верхней стены по центру, под ним номер пола в треугольнике, площадь — в правом нижнем углу." +
 					 (angle != 0 ? L" Поворот здания " + otd::FormatNum (angle * 180 / 3.14159265358979, 2) + L"° учтён." : std::wstring ()));
+	lines.push_back (L"Заполнены все 6 вариантов расположения: 1 — как в томе АР, 2 — столбик, 3 — тип пола справа, "
+					 L"4 — площадь справа, 5 — стопка слева, 6 — стопка сверху. Переключение — ПМВ, «вариант расположения». "
+					 L"Надписи можно поправить ручками — правка остаётся в текущем варианте.");
 	if (tooSmall > 0) lines.push_back (L"Слишком маленькие или узкие зоны — не тронуты: " + std::to_wstring (tooSmall) + L".");
 	if (notOur > 0) lines.push_back (L"Зоны другого объекта или старой версии HimeraZone_АСП (нет параметра bFreeLayout — обновите объект): " + std::to_wstring (notOur) + L".");
 	if (hot > 0) lines.push_back (L"Копии зон из модулей не меняются: " + std::to_wstring (hot) + L" — расставьте маркеры в исходных зонах модуля.");
