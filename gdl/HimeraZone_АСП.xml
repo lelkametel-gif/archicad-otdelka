@@ -2602,8 +2602,11 @@ if bypmvattr then
 else
 	parameters	AC_TextFont_1=TextFont, AC_TextSize_1=TextSize, AC_TextStyle_1=TextStyle
 endif
-of_mov = 1			!!! вид для смещения надписей (1…6); без глобальных настроек библиотеки — 1, иначе ручки перемещения не работают
-success = LIBRARYGLOBAL ("[gjs]-LibraryGlobals", "of_mov", of_mov)
+!!! вариант расположения надписей (1…6) — как в прототипе:
+!!!   «ПО ПМВ» включено  → берём из панели ПМВ («вариант расположения»), у каждого ПМВ свой;
+!!!   «ПО ПМВ» выключено → всегда вариант №1 (смещения compOffX/compOffY[…][1]).
+of_mov = 1
+if bypmv then success = LIBRARYGLOBAL ("[gjs]-LibraryGlobals", "of_mov", of_mov)
 if of_mov < 1 or of_mov > 6 then of_mov = 1
 of_mov = int(of_mov)
 success = LIBRARYGLOBAL ("[gjs]-LibraryGlobals", "numid", numid)
