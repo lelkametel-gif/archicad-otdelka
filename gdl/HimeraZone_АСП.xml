@@ -51,18 +51,18 @@ curH = 0
 dim ordComp[6]
 ordComp[1] = 1 : ordComp[2] = 2 : ordComp[3] = 4 : ordComp[4] = 3 : ordComp[5] = 5 : ordComp[6] = 6
 
-!!! свободная раскладка — только если она включена И в зоне есть хоть одно смещение.
-!!! Если смещений нет (новая зона, «СБРОСИТЬ СМЕЩЕНИЯ», параметры пришли из старого объекта) —
-!!! надписи идут в столбик: иначе получается «столбик + старые абсолютные смещения» — нечитаемая куча.
-freeLayout = 0
-if bFreeLayout then
-	for iComp = 1 to 6
-		comp = ordComp[iComp]
-		if bZone[comp] and szone[comp] <> "" then
-			if abs(compOffX[comp][of_mov]) > EPS or abs(compOffY[comp][of_mov]) > EPS then freeLayout = 1
-		endif
-	next iComp
-endif
+!!! Раскладка — ПО КОМПОНЕНТАМ, как в прототипе: если у надписи есть смещение в текущем варианте
+!!! расположения (of_mov) — она стоит по нему, если смещения нет — встаёт в столбик.
+!!! Так работают и ручки (сдвинул — надпись осталась), и смена варианта, а «столбик + старое
+!!! абсолютное смещение» (нечитаемая куча) не получается: каждый компонент применяет смещение один раз.
+!!! stampPlaced — в зоне есть хоть одна расставленная надпись (нужно для исключения ниже).
+stampPlaced = 0
+for iComp = 1 to 6
+	comp = ordComp[iComp]
+	if bZone[comp] and szone[comp] <> "" then
+		if abs(compOffX[comp][of_mov]) > EPS or abs(compOffY[comp][of_mov]) > EPS then stampPlaced = 1
+	endif
+next iComp
 
 for iComp=1 to 6  ! Подготовка текстовых блоков с вычислением их габаритов
 	comp = ordComp[iComp]
@@ -141,32 +141,40 @@ for iComp = 1 to 6
 
 		pen pZone[comp]
 		rr = drr[comp]
-		place0 = not(freeLayout)
+		!!! место в столбике считается для всех надписей — чтобы сдвиг одной не двигал остальные
+		colY = curH - rr - basis / 2 + rr / 3 *((fZone[comp] = _undotriangle) - (fZone[comp] = _triangle) )
+		curH = curH - rr * 2 - basis / 2
+		compIsFree = 0
+		if abs(compOffX[comp][of_mov]) > EPS or abs(compOffY[comp][of_mov]) > EPS then compIsFree = 1
+		!!! имя, оставленное в (0,0), у расставленной зоны — это «на маркере», а не «в столбик»
+		if comp = 2 and stampPlaced then compIsFree = 1
+		!!! «Надписи расставлены по местам»: каждая по своему смещению, в том числе нулевому
+		if bFreeLayout and stampPlaced then compIsFree = 1
+		place0 = not(compIsFree)
 		if place0 then
 			rot2 -SYMB_ROTANGLE
-			add2 0, curH - rr - basis / 2 + rr / 3 *((fZone[comp] = _undotriangle) - (fZone[comp] = _triangle) )
-			curH = curH - rr * 2 - basis / 2
+			add2 0, colY
 			rot2 SYMB_ROTANGLE
 		else
-			!!! свободная раскладка (команда «Расставить маркеры зон»): компонент — в точке маркера + своё смещение
+			!!! своя точка маркера (команда «Расставить маркеры зон»): компонент — в точке маркера + своё смещение
 			rot2 -SYMB_ROTANGLE
 			add2 0, rr / 3 *((fZone[comp] = _undotriangle) - (fZone[comp] = _triangle) )
 			rot2 SYMB_ROTANGLE
 		endif
 		rot2 -SYMB_ROTANGLE ! -----------------Вначале поворачиваем-----------------
-		if freeLayout then
-			! - хотспоты смещения X Y надписей в штампе
-			_stPoz = 'место (X) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 
-			hotspot2 0,							compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	1+128,	compOffX[comp][of_mov], _stPoz	:unid = unid + 1
-			hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	2,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
-			hotspot2 -1,						compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	3,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
-			_stPoz = 'место (У) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 		
-			hotspot2 compOffX[comp][of_mov],	0,						unid,	compOffY[comp][of_mov],	1+128,	compOffX[comp][of_mov], _stPoz	:unid = unid + 1
-			hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffY[comp][of_mov],	2,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
-			hotspot2 compOffX[comp][of_mov],	-1,						unid,	compOffY[comp][of_mov],	3,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		! - хотспоты смещения X Y надписей (работают всегда: сдвинул — надпись осталась на месте)
+		_stPoz = 'место (X) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 
+		hotspot2 0,							compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	1+128,	compOffX[comp][of_mov], _stPoz	:unid = unid + 1
+		hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	2,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		hotspot2 -1,						compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	3,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		_stPoz = 'место (У) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 		
+		hotspot2 compOffX[comp][of_mov],	0,						unid,	compOffY[comp][of_mov],	1+128,	compOffX[comp][of_mov], _stPoz	:unid = unid + 1
+		hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffY[comp][of_mov],	2,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		hotspot2 compOffX[comp][of_mov],	-1,						unid,	compOffY[comp][of_mov],	3,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		if compIsFree then
 			add2 compOffX[comp][of_mov],	compOffY[comp][of_mov] ! потом смещаем
 		else
-			!!! в столбике смещения не применяются: иначе «столбик + старые абсолютные смещения» = куча
+			!!! в столбике смещение не применяется: иначе «столбик + старое абсолютное смещение» = куча
 			add2 0, 0
 		endif
 		rot2 SYMB_ROTANGLE ! ------------------Отменяем поворот без отмены смещения-------------
@@ -290,7 +298,7 @@ for iComp = 1 to 6
 		richtext2 0, 0, tbName
 		del top
 
-		if freeLayout and bShowLines and lenLin > 1 then  
+		if compIsFree and bShowLines and lenLin > 1 then  
 			! ---- хотспоты линии начала с выносками X-Y -------
 
 			rot2 -SYMB_ROTANGLE ! -----------------Вначале поворачиваем
