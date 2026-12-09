@@ -1,11 +1,14 @@
-﻿// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone
+// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone
 #include "TepCore.hpp"
 #include "FinishCore.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
+#include <initializer_list>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace tep {
 
@@ -131,59 +134,75 @@ static bool ReplaceLine (std::wstring& text, const std::wstring& oldLine, const 
 	return true;
 }
 
-bool MigrateConfigText (std::wstring& text)
+// строка уже в новом виде (или заменена). false — её меняли вручную под другое значение:
+// тогда версию файла не поднимаем, иначе миграция больше никогда не выполнится
+static bool ReplaceOrPresent (std::wstring& text, const wchar_t* oldLine, const wchar_t* newLines)
+{
+	if (ReplaceLine (text, oldLine, newLines)) return true;
+	const std::wstring nl = newLines;
+	const size_t e = nl.find (L'\n');
+	const std::wstring first = nl.substr (0, e == std::wstring::npos ? nl.size () : e);
+	if (first.empty ()) return true;
+	return text.find (first) != std::wstring::npos;
+}
+
+bool MigrateConfigText (std::wstring& text, std::vector<std::wstring>* warnings)
 {
 	bool changed = false;
-	size_t v = text.find (L"# Версия: 1");
-	if (v != std::wstring::npos) {
-		text.replace (v, 11, L"# Версия: 2");
-		// версия 1: подвал — все зоны подземных этажей, техпомещения — 4xxx; версия 2: подвал — 3xxx
-		ReplaceLine (text, L"Техпомещения подвала = 4", L"Подвальные помещения = 3\nТехпомещения подвала = 3, -3030, -3070\n"
-															L"Подвальное помещение и ЛК = 3030, 3070");
+	// one step: поднять версию, только если все строки этого шага на месте (заменены или уже новые)
+	auto step = [&] (const wchar_t* from, const wchar_t* to,
+					 std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> lines) {
+		const std::wstring marker = std::wstring (L"# Версия: ") + from;
+		const size_t v = text.find (marker);
+		if (v == std::wstring::npos) return;
+		bool ok = true;
+		for (const auto& l : lines) ok = ReplaceOrPresent (text, l.first, l.second) && ok;
+		text.replace (v, marker.size (), std::wstring (L"# Версия: ") + to);
 		changed = true;
-	}
-	v = text.find (L"# Версия: 2");
-	if (v != std::wstring::npos) {
-		text.replace (v, 11, L"# Версия: 3");
-		// версия 3: в паспортах квартир — запятая, как в исходных паспортах
-		ReplaceLine (text, L"Разделитель в паспортах = .", L"Разделитель в паспортах = ,");
-		changed = true;
-	}
-	v = text.find (L"# Версия: 3");
-	if (v != std::wstring::npos) {
-		text.replace (v, 11, L"# Версия: 4");
-		// версия 4: коды категорий — 2xxx общедомовые (+ бывшие 6xxx), 3xxx подвал (+ бывшие 4xxx),
-		// 4010 индивидуальные кладовые (1 этаж), 6010 нежилое помещение (типовой этаж)
-		ReplaceLine (text, L"Встроенные помещения = 5, -5020", L"Встроенные помещения = 5");
-		ReplaceLine (text, L"Индивидуальные кладовые = 5020", L"Индивидуальные кладовые = 4");
-		ReplaceLine (text, L"Нежилые помещения = 3060, 3061", L"Нежилые помещения = 6");
-		ReplaceLine (text, L"Общедомовые помещения = 2, 6", L"Общедомовые помещения = 2");
-		changed = true;
-	}
-	v = text.find (L"# Версия: 4");
-	if (v != std::wstring::npos) {
-		text.replace (v, 11, L"# Версия: 5");
-		// версия 5: п.11 — только категория 4010, п.12–13 — только 6010 (площадь и количество зон)
-		ReplaceLine (text, L"Индивидуальные кладовые = 4", L"Индивидуальные кладовые = 4010");
-		ReplaceLine (text, L"Нежилые помещения = 6", L"Нежилые помещения = 6010");
-		changed = true;
-	}
-	v = text.find (L"# Версия: 5");
-	if (v != std::wstring::npos) {
-		text.replace (v, 11, L"# Версия: 6");
-		// версия 6: студия в паспорте — «С» (не «1С»)
-		ReplaceLine (text, L"Обозначение студии = 1С", L"Обозначение студии = С");
-		ReplaceLine (text, L"Обозначение студии = 1C", L"Обозначение студии = С");
-		changed = true;
-	}
+		if (!ok && warnings != nullptr)
+			warnings->push_back (std::wstring (L"Файл данных ТЭП обновлён до версии ") + to +
+								 L", но часть строк не заменилась — они изменены вручную. Проверьте [Категории] "
+								 L"в окне «Данные ТЭП и паспортов (файл)…»: могли остаться старые коды.");
+	};
+
+	// версия 1: подвал — все зоны подземных этажей, техпомещения — 4xxx; версия 2: подвал — 3xxx
+	step (L"1", L"2", { { L"Техпомещения подвала = 4", L"Подвальные помещения = 3\nТехпомещения подвала = 3, -3030, -3070\n"
+													 L"Подвальное помещение и ЛК = 3030, 3070" } });
+	// версия 3: в паспортах квартир — запятая, как в исходных паспортах
+	step (L"2", L"3", { { L"Разделитель в паспортах = .", L"Разделитель в паспортах = ," } });
+	// версия 4: коды категорий — 2xxx общедомовые (+ бывшие 6xxx), 3xxx подвал (+ бывшие 4xxx),
+	// 4010 индивидуальные кладовые (1 этаж), 6010 нежилое помещение (типовой этаж)
+	step (L"3", L"4", { { L"Встроенные помещения = 5, -5020", L"Встроенные помещения = 5" },
+					   { L"Индивидуальные кладовые = 5020", L"Индивидуальные кладовые = 4" },
+					   { L"Нежилые помещения = 3060, 3061", L"Нежилые помещения = 6" },
+					   { L"Общедомовые помещения = 2, 6", L"Общедомовые помещения = 2" } });
+	// версия 5: п.11 — только категория 4010, п.12–13 — только 6010 (площадь и количество зон)
+	step (L"4", L"5", { { L"Индивидуальные кладовые = 4", L"Индивидуальные кладовые = 4010" },
+					   { L"Нежилые помещения = 6", L"Нежилые помещения = 6010" } });
+	// версия 6: студия в паспорте — «С» (не «1С»)
+	step (L"5", L"6", { { L"Обозначение студии = 1С", L"Обозначение студии = С" },
+					   { L"Обозначение студии = 1C", L"Обозначение студии = С" } });
 	return changed;
 }
 
 static double ToNum (const std::wstring& s, double def)
 {
-	std::wstring t = Trim (s);
-	for (wchar_t& ch : t) if (ch == L',') ch = L'.';
-	try { size_t n = 0; const double v = std::stod (t, &n); return n > 0 ? v : def; } catch (...) { return def; }
+	// число из файла: «1 080,8» — пробелы (в т.ч. неразрывные) убираем, запятую меняем на точку,
+	// после числа ничего не допускаем: иначе std::stod («1 080.8») вернул бы 1
+	wchar_t buf[64];
+	size_t n = 0;
+	for (wchar_t ch : Trim (s)) {
+		if (ch == L',') ch = L'.';
+		else if (ch == L' ' || ch == 0xA0 || ch == 0x202F || ch == 0x2009 || ch == L'\'') continue;
+		if (n + 1 >= sizeof (buf) / sizeof (buf[0])) return def;
+		buf[n++] = ch;
+	}
+	buf[n] = 0;
+	if (n == 0) return def;
+	wchar_t* end = nullptr;
+	const double v = std::wcstod (buf, &end);
+	if (end == nullptr || end == buf || *end != 0) return def;		// мусор после числа — не угадываем
+	return v;
 }
 
 Config ParseConfig (const std::wstring& text, std::vector<std::wstring>* warnings)
@@ -205,8 +224,10 @@ Config ParseConfig (const std::wstring& text, std::vector<std::wstring>* warning
 		++lineNo;
 		if (!line.empty () && line.back () == L'\r') line.pop_back ();
 		if (!line.empty () && line[0] == 0xFEFF) line.erase (0, 1);
+		const size_t hash = line.find (L'#');		// комментарий в конце строки не должен попадать в значение
+		if (hash != std::wstring::npos) line.erase (hash);
 		const std::wstring t = Trim (line);
-		if (t.empty () || t[0] == L'#') continue;
+		if (t.empty ()) continue;
 		if (t.front () == L'[' && t.back () == L']') { section = Trim (t.substr (1, t.size () - 2)); continue; }
 		const size_t eq = t.find (L'=');
 		if (eq == std::wstring::npos) { warn (L"нет «=» — пропущено"); continue; }
@@ -512,10 +533,13 @@ std::vector<Apartment> BuildApartments (const std::vector<Room>& rooms, const Co
 		a.x1 = std::min (a.x1, r.x1); a.y1 = std::min (a.y1, r.y1);
 		a.x2 = std::max (a.x2, r.x2); a.y2 = std::max (a.y2, r.y2);
 		const double ar = RoundTo (r.area, c.dec);
+		// «летняя» — по категории, а не по коэффициенту: при коэффициенте ровно 1,0 балкон не должен
+		// попадать в площадь квартир (п. 8) и наоборот
+		const bool summer = c.balcony.Has (r.catCode) || c.loggia.Has (r.catCode);
 		double k = 1;
 		if (c.balcony.Has (r.catCode)) k = c.coefBalcony;
 		else if (c.loggia.Has (r.catCode)) k = c.coefLoggia;
-		if (k < 1) {
+		if (summer) {
 			a.total += ar;
 			a.reduced += RoundTo (r.area * k, c.dec);	// как в штампе зоны: «1,4 (2,9)» — от точной площади, не от 2,9
 		} else {
@@ -859,14 +883,16 @@ Tep BuildTep (const std::vector<Room>& rooms, const std::vector<Apartment>& apts
 			const Room& r = rooms[i];
 			addZone (L"16", r);
 			if (!a.typeName.empty ()) addZone (L"16/" + a.typeName, r);
+			const bool summer = c.balcony.Has (r.catCode) || c.loggia.Has (r.catCode);
 			const double ar = RoundTo (r.area, c.dec);
 			double kf = 1;
 			if (c.balcony.Has (r.catCode)) kf = c.coefBalcony;
 			else if (c.loggia.Has (r.catCode)) kf = c.coefLoggia;
 			if (c.living.Has (r.catCode)) add (L"7", r, ar);
-			if (kf < 1) {
+			if (summer) {
 				add (L"9", r, ar);
-				add (L"10", r, RoundTo (ar * kf, c.dec), L" × " + FormatNum (kf, 1));
+				// как в п. 10 (BuildApartments): от точной площади, а не от уже округлённой
+				add (L"10", r, RoundTo (r.area * kf, c.dec), L" × " + FormatNum (kf, 1));
 			} else {
 				add (L"8", r, ar); add (L"9", r, ar); add (L"10", r, ar);
 			}

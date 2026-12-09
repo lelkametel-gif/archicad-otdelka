@@ -1,4 +1,4 @@
-﻿// Ведомость помещений (Excel): квартиры с площадями, общедомовые помещения по секциям, нежилые помещения
+// Ведомость помещений (Excel): квартиры с площадями, общедомовые помещения по секциям, нежилые помещения
 #include "PremisesReport.hpp"
 #include "FinishCore.hpp"
 
@@ -19,7 +19,10 @@ int FloorNo (const std::wstring& storyName, int story)
 		if (!std::iswdigit (storyName[i])) continue;
 		const bool neg = i > 0 && (storyName[i - 1] == L'-' || storyName[i - 1] == L'−');
 		int v = 0;
-		while (i < storyName.size () && std::iswdigit (storyName[i])) v = v * 10 + (storyName[i++] - L'0');
+		while (i < storyName.size () && std::iswdigit (storyName[i])) {
+			if (v < 100000) v = v * 10 + (storyName[i] - L'0');		// без переполнения на мусорном названии
+			++i;
+		}
 		return neg ? -v : v;
 	}
 	return story;
@@ -33,7 +36,10 @@ bool NumLess (const std::wstring& a, const std::wstring& b)
 		while (i < s.size () && std::iswspace (s[i])) ++i;
 		if (i >= s.size () || !std::iswdigit (s[i])) return false;
 		n = 0;
-		while (i < s.size () && std::iswdigit (s[i])) n = n * 10 + (s[i++] - L'0');
+		while (i < s.size () && std::iswdigit (s[i])) {
+			if (n < 100000) n = n * 10 + (s[i] - L'0');		// без переполнения long
+			++i;
+		}
 		return true;
 	};
 	long na = 0, nb = 0;
@@ -64,7 +70,8 @@ bool IsHeaderCode (const std::wstring& code)
 
 void SetCodeCell (xlsx::Sheet& sh, int r, int c, const std::wstring& code)
 {
-	bool digits = !code.empty () && code.size () < 10;
+	// «001» — это текст, а не число 1: ведущие нули номера должны сохраниться
+	bool digits = !code.empty () && code.size () < 10 && !(code.size () > 1 && code[0] == L'0');
 	for (wchar_t ch : code) if (!std::iswdigit (ch)) digits = false;
 	if (digits) sh.SetNum (r, c, (double) std::stol (code), xlsx::Text);
 	else sh.Set (r, c, code, xlsx::Text);
@@ -393,7 +400,7 @@ xlsx::Sheet NonResSheet (const std::vector<Room>& rooms, std::vector<Apartment> 
 			const double ar = tep::RoundTo (p->area, c.dec);
 			t.Code (r, 0, code);
 			t.Text (r, 1, L"Нежилое помещение");
-			t.Num (r, 2, FloorNo (p->storyName, p->story), xlsx::Text);
+			t.Num (r, 2, p->underground ? std::min (0, FloorNo (p->storyName, p->story)) : FloorNo (p->storyName, p->story), xlsx::Text);
 			SetCodeCell (sh, r, 3, p->section); t.used.insert ({ r, 3 });
 			t.Num (r, 4, ar);
 			t.Text (r, 5, OneLine (p->name), xlsx::TextLeft);

@@ -1,4 +1,4 @@
-﻿// Перевод зон чужих категорий на категории HimeraZone_АСП
+// Перевод зон чужих категорий на категории HimeraZone_АСП
 #include "CatMap.hpp"
 #include "FinishCore.hpp"
 
@@ -283,8 +283,13 @@ std::vector<Rule> ParseRules (const std::wstring& text)
 	std::wstring line;
 	while (std::getline (in, line)) {
 		if (!line.empty () && line.back () == L'\r') line.pop_back ();
-		const std::wstring t = otd::Trim (line);
+		std::wstring t = otd::Trim (line);
 		if (t.empty () || t[0] == L'#' || t[0] == L'[' || t[0] == 0xFEFF) continue;
+		// комментарий отрезаем до поиска «=»: иначе «Кухня = 1020 # было = 1021» даст код 1021
+		const size_t hashAll = t.find (L'#');
+		if (hashAll != std::wstring::npos) t.erase (hashAll);
+		t = otd::Trim (t);
+		if (t.empty ()) continue;
 		const size_t eq = t.rfind (L'=');
 		if (eq == std::wstring::npos) continue;
 		std::wstring left = t.substr (0, eq), right = t.substr (eq + 1);
@@ -353,7 +358,8 @@ std::wstring AppendUnresolved (const std::wstring& text, const std::vector<Unres
 	std::wstring add;
 	for (const auto& u : un) {
 		const std::wstring key = LowCat (u.oldCat) + L"|" + NormName (u.zoneName);
-		if (present.count (key) || present.count (L"|" + NormName (u.zoneName))) continue;
+		if (present.count (key) || present.count (L"|" + NormName (u.zoneName)) ||
+			present.count (LowCat (u.oldCat) + L"|*")) continue;		// уже покрыто правилом «категория | *»
 		present.insert (key);
 		std::wstring line = otd::Trim (u.oldCat) + L" | " + otd::Trim (u.zoneName) + L" = ";
 		std::wstring note = L"зон: " + std::to_wstring (u.count);

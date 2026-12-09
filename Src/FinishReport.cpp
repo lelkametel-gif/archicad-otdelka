@@ -1,4 +1,4 @@
-﻿// Ведомость отделки -> листы Excel
+// Ведомость отделки -> листы Excel
 #include "FinishReport.hpp"
 
 #include <algorithm>
@@ -67,7 +67,8 @@ xlsx::Sheet MakeVedomostSheet (const Sheet& sh)
 			// высота строки — по самому длинному тексту (≈ 22 символа в строке ячейки)
 			size_t longest = std::max (row.title.size (), std::max (row.ceilFinish.size (), row.wallFinish.size ()));
 			longest = std::max (longest, note.size () / 2);
-			x.rowHeight[r] = std::max (26.0, 13.0 * std::ceil ((double) longest / 22.0) + 4.0);
+			// 409,5 пт — предел высоты строки в Excel
+			x.rowHeight[r] = std::min (409.5, std::max (26.0, 13.0 * std::ceil ((double) longest / 22.0) + 4.0));
 			++r;
 			++i;
 		}
@@ -77,7 +78,7 @@ xlsx::Sheet MakeVedomostSheet (const Sheet& sh)
 		for (int k = first; k < r; ++k) h += x.rowHeight[k];
 		const double need = 3.2 * (double) g.size ();
 		if (h < need)
-			for (int k = first; k < r; ++k) x.rowHeight[k] += (need - h) / (double) (r - first);
+			for (int k = first; k < r; ++k) x.rowHeight[k] = std::min (409.5, x.rowHeight[k] + (need - h) / (double) (r - first));
 		if (r - 1 > first)
 			x.Merge (first, 0, r - 1, 0);
 	}
@@ -126,6 +127,12 @@ xlsx::Sheet MakeDetailsSheet (const std::vector<ZoneData>& zones, const Rules& r
 		if (z.pieces.empty () && z.gaps.empty ()) {
 			x.Set (r, 11, L"(стены у зоны не найдены)", xlsx::Plain);
 			++r;
+			// причины («не взят по плану: скрытый слой / другой этаж») иначе терялись бы именно у таких зон
+			for (const auto& sk : z.skipped) {
+				zoneCols (r);
+				x.Set (r, 11, sk, xlsx::Plain);
+				++r;
+			}
 			continue;
 		}
 		bool first = true;

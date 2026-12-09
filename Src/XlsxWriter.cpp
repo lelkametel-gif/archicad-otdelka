@@ -1,4 +1,4 @@
-﻿// Минимальная запись книги Excel (.xlsx)
+// Минимальная запись книги Excel (.xlsx)
 #include "XlsxWriter.hpp"
 #include "FinishCore.hpp"
 
@@ -8,16 +8,25 @@
 
 namespace xlsx {
 
+// лимиты листа Excel: строка 1 048 576, колонка 16 384, ячейка 32 767 символов
+static const int	kMaxRow = 1048576;
+static const int	kMaxCol = 16384;
+static const size_t	kMaxCell = 32767;
+
+static bool InSheet (int r, int c) { return r >= 0 && c >= 0 && r < kMaxRow && c < kMaxCol; }
+
 void Sheet::Set (int r, int c, const std::wstring& t, int style)
 {
+	if (!InSheet (r, c)) return;
 	Cell cell;
-	cell.row = r; cell.col = c; cell.text = t; cell.style = style;
+	cell.row = r; cell.col = c; cell.text = t.size () > kMaxCell ? t.substr (0, kMaxCell) : t; cell.style = style;
 	cells.push_back (cell);
 }
 
 
 void Sheet::SetNum (int r, int c, double v, int style)
 {
+	if (!InSheet (r, c)) return;
 	Cell cell;
 	cell.row = r; cell.col = c; cell.num = v; cell.isNum = true; cell.style = style;
 	cells.push_back (cell);
@@ -26,6 +35,7 @@ void Sheet::SetNum (int r, int c, double v, int style)
 
 void Sheet::SetFormula (int r, int c, const std::string& f, double cached, int style)
 {
+	if (!InSheet (r, c)) return;
 	Cell cell;
 	cell.row = r; cell.col = c; cell.num = cached; cell.isNum = true; cell.formula = f; cell.style = style;
 	cells.push_back (cell);
@@ -82,6 +92,7 @@ static std::string Num (double v)
 	char buf[64];
 	snprintf (buf, sizeof (buf), "%.6f", v);
 	std::string s (buf);
+	for (char& ch : s) if (ch == ',') ch = '.';		// разделитель зависит от локали процесса
 	while (!s.empty () && s.back () == '0') s.pop_back ();
 	if (!s.empty () && s.back () == '.') s.pop_back ();
 	if (s == "-0") s = "0";
@@ -109,6 +120,10 @@ static std::string SheetXml (const Sheet& sh)
 	std::stable_sort (cells.begin (), cells.end (), [] (const Cell& a, const Cell& b) {
 		return a.row != b.row ? a.row < b.row : a.col < b.col;
 	});
+	// одна ячейка — одно <c r=...>: дубликаты Excel «чинит» сам, но теряет оформление
+	cells.erase (std::unique (cells.begin (), cells.end (), [] (const Cell& a, const Cell& b) {
+		return a.row == b.row && a.col == b.col;
+	}), cells.end ());
 
 	std::string x;
 	x += "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
@@ -250,10 +265,28 @@ std::string BuildXlsx (const std::vector<Sheet>& sheets)
 	std::string rels =
 		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 		"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+	std::set<std::wstring> usedNames;		// имена листов Excel — без учёта регистра
 	for (size_t i = 0; i < sheets.size (); ++i) {
 		const std::string id = std::to_string (i + 1);
-		std::wstring nm = sheets[i].name.empty () ? L"Лист" + std::to_wstring (i + 1) : sheets[i].name;
-		if (nm.size () > 31) nm = nm.substr (0, 31);
+		std::wstring nm = sheets[i].name;
+		// недопустимые в имени листа символы и апострофы по краям: иначе Excel «нашёл проблему с содержимым»
+		for (wchar_t& ch : nm)
+			if (ch < 0x20 || ch == L'[' || ch == L']' || ch == L':' || ch == L'*' || ch == L'?' || ch == L'/' || ch == L'\\')
+				ch = L' ';
+		nm = otd::Trim (nm);
+		while (!nm.empty () && nm.front () == L'\'') nm.erase (0, 1);
+		while (!nm.empty () && nm.back () == L'\'') nm.erase (nm.size () - 1);
+		nm = otd::Trim (nm);
+		if (nm.empty ()) nm = L"Лист" + std::to_wstring (i + 1);
+		if (nm.size () > 31) nm = otd::Trim (nm.substr (0, 31));
+		const std::wstring base = nm;
+		for (int n = 2; usedNames.count (otd::Lower (nm)) > 0; ++n) {
+			const std::wstring suf = L" (" + std::to_wstring (n) + L")";
+			const size_t keep = suf.size () < 31 ? 31 - suf.size () : 0;
+			std::wstring b = base.size () > keep ? otd::Trim (base.substr (0, keep)) : base;
+			nm = b + suf;
+		}
+		usedNames.insert (otd::Lower (nm));
 		wb += "<sheet name=\"" + Esc (nm) + "\" sheetId=\"" + id + "\" r:id=\"rId" + id + "\"/>";
 		rels += "<Relationship Id=\"rId" + id + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet" + id + ".xml\"/>";
 	}

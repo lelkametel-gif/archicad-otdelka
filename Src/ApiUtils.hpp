@@ -1,4 +1,4 @@
-﻿// Вспомогательные функции для работы с API: строки и параметры библиотечных элементов
+// Вспомогательные функции для работы с API: строки и параметры библиотечных элементов
 #ifndef APIUTILS_HPP
 #define APIUTILS_HPP
 
@@ -137,6 +137,16 @@ public:
 		for (Int32 i = 0; i < n; ++i)
 			res.push_back (arr[i]);
 		return res;
+	}
+
+	// размерности массива: false — параметра нет или это не массив
+	bool Dims (const char* name, Int32& d1, Int32& d2) const
+	{
+		const API_AddParType* p = Find (name);
+		if (p == nullptr || p->typeMod != API_ParArray) return false;
+		d1 = p->dim1;
+		d2 = p->dim2;
+		return true;
 	}
 
 	// одномерный массив чисел; размерность второго измерения (0 или 1) — как в объекте

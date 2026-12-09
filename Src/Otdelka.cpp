@@ -1,4 +1,4 @@
-﻿// =============================================================================
+// =============================================================================
 // Ведомость отделки помещений по зонам (Archicad 27)
 //
 //   1. Окно: секция (параметр зоны HimeraZone «Секция»), этажи, толщина пола и потолка.
@@ -1257,18 +1257,32 @@ GSErrCode DrawTable (const otd::TableLayout& t, DrawResult& dr)
 		scale = 100;
 	const double k = scale / 1000.0;		// мм листа -> м модели
 
-	GS::Array<API_Guid> old, part;
-	if (ACAPI_Element_GetElemList (API_ElemType (API_LineID), &part) == NoError) old.Append (part);
-	part.Clear ();
-	if (ACAPI_Element_GetElemList (API_ElemType (API_TextID), &part) == NoError) old.Append (part);
-	if (!old.IsEmpty ())
-		ACAPI_Element_Delete (old);
-
 	API_Element textDef = {};
 	textDef.header.type = API_TextID;
 	GSErrCode err = ACAPI_Element_GetDefaults (&textDef, nullptr);
 	if (err != NoError)
 		return err;
+
+	// убираем прежнюю таблицу: только линии и тексты на том слое, на который рисуем, —
+	// чужое на других слоях листа остаётся
+	GS::Array<API_Guid> old, part;
+	auto collect = [&] (API_ElemTypeID type) {
+		part.Clear ();
+		if (ACAPI_Element_GetElemList (API_ElemType (type), &part) != NoError) return;
+		for (const API_Guid& g : part) {
+			API_Elem_Head h = {};
+			h.guid = g;
+			if (ACAPI_Element_GetHeader (&h) == NoError && h.layer == textDef.header.layer)
+				old.Push (g);
+		}
+	};
+	collect (API_LineID);
+	collect (API_TextID);
+	if (!old.IsEmpty ()) {
+		const GSErrCode e = ACAPI_Element_Delete (old);
+		if (e != NoError)
+			return e;			// иначе новые линии лягут поверх старых
+	}
 	{
 		const short fnt = TableFont ();
 		if (fnt > 0)
@@ -1427,7 +1441,7 @@ tep::Config LoadTepConfig (std::vector<std::wstring>& warnings, std::wstring& pa
 	}
 	std::wstring text = otd::FromUtf8 (bytes);
 	if (!text.empty () && text[0] == 0xFEFF) text.erase (0, 1);
-	if (tep::MigrateConfigText (text)) {
+	if (tep::MigrateConfigText (text, &warnings)) {
 		WriteBytes (loc, "\xEF\xBB\xBF" + otd::ToUtf8 (text));
 		warnings.push_back (L"Файл данных ТЭП обновлён до версии " + std::to_wstring (tep::kConfigVersion) +
 							L" (подвал — 3xxx; кладовые — 4xxx, нежилые — 6xxx, общедомовые — 2xxx; в паспортах — запятая), если эти строки не меняли вручную.");
@@ -2144,8 +2158,9 @@ void EnsureRules (const API_Guid& grp, const std::vector<otd::OverrideRuleDef>& 
 				// проверка: условие действительно сменилось (оператор и значение из нового условия)
 				API_OverrideRule chk;
 				chk.guid = rule.guid;
-				bool same = true;
+				bool same = false;		// не смогли перечитать правило — не считаем, что условие уже новое
 				if (ACAPI_GraphicalOverride_GetOverrideRuleById (chk) == NoError) {
+					same = true;
 					const std::wstring got = au::ToW (chk.criterionXML), want = d.crit;
 					for (const wchar_t* tag : { L"<CriteriaOperatorEnum>" }) {
 						const size_t a = want.find (tag), b = got.find (tag);
@@ -2154,7 +2169,7 @@ void EnsureRules (const API_Guid& grp, const std::vector<otd::OverrideRuleDef>& 
 				}
 				if (same) { ++st.rulesUpd; continue; }
 				// Archicad не сменил условие — правило создаётся заново с тем же оформлением, место в комбинациях сохраняется
-				API_OverrideRule nr = chk;
+				API_OverrideRule nr = rule;		// оформление берём из правила, прочитанного по имени
 				nr.guid = APINULLGuid;
 				nr.criterionXML = crit;
 				const API_Guid oldGuid = rule.guid;
@@ -3038,6 +3053,7 @@ void DoPassports ()
 
 	std::vector<tep::Apartment> all = d.apts;
 	all.insert (all.end (), d.premises.begin (), d.premises.end ());
+	const bool noApts = all.empty ();		// ничего не нашли — паспорта не удаляем (см. ниже)
 	const double hRow1 = hMm / 4 * k;		// высота строки паспорта, м
 	LayerResult layer;
 	bool needLayer = false;
@@ -3078,6 +3094,8 @@ void DoPassports ()
 		}
 		// паспорта квартир, которых больше нет (номер квартиры изменён / зоны удалены), и повторы
 		GS::Array<API_Guid> del;
+		if (all.empty ())
+			return NoError;			// квартир не нашли: удалять все паспорта из-за сбоя чтения нельзя
 		for (const auto& o : objs) {
 			if (o.used) continue;
 			if (o.key.empty ()) { ++noKey; continue; }		// поставлен вручную — не трогаем
@@ -3107,6 +3125,9 @@ void DoPassports ()
 		lines.push_back (L"Паспортов без ключа (поставлены вручную, не тронуты): " + std::to_wstring (noKey) + L".");
 	if (inHot > 0)
 		lines.push_back (L"Паспортов в модулях (hotlink) — не тронуты: " + std::to_wstring (inHot) + L".");
+	if (noApts)
+		lines.push_back (L"Квартиры не найдены ни на одном этаже — паспорта не удалялись и не переставлялись. "
+						 L"Проверьте параметр зон «Квартира», скрытые слои и настройку «Пропускать зоны на скрытых слоях».");
 	if (errs > 0)
 		lines.push_back (L"Ошибок при создании / изменении: " + std::to_wstring (errs) + L" (первая — код " + std::to_wstring (firstErr) +
 						 L"). Проверьте, не скрыт / не заблокирован ли слой паспорта (код " + std::to_wstring ((int) APIERR_HIDDENLAY) + L" — слой скрыт).");
@@ -3316,10 +3337,17 @@ void DoSaveZoneParams ()
 	{
 		API_DatabaseInfo fp = {};
 		fp.typeID = APIWind_FloorPlanID;
-		ACAPI_Database_ChangeCurrentDatabase (&fp);
+		// если не удалось перейти на план, зон не будет: молча писать пустой файл нельзя
+		if (ACAPI_Database_ChangeCurrentDatabase (&fp) != NoError) {
+			ShowReport ({ L"Не удалось перейти на план этажа — сохранение отменено, файл «Параметры зон.txt» не изменён." });
+			return;
+		}
 	}
 	GS::Array<API_Guid> list;
-	ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list);
+	if (ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list) != NoError || list.IsEmpty ()) {
+		ShowReport ({ L"Зоны не найдены — сохранение отменено, файл «Параметры зон.txt» не изменён." });
+		return;
+	}
 	std::vector<zp::ZoneRec> recs;
 	int withApt = 0, withSec = 0;
 	for (const API_Guid& g : list) {
@@ -3381,10 +3409,16 @@ void DoRestoreZoneParams ()
 	{
 		API_DatabaseInfo fp = {};
 		fp.typeID = APIWind_FloorPlanID;
-		ACAPI_Database_ChangeCurrentDatabase (&fp);
+		if (ACAPI_Database_ChangeCurrentDatabase (&fp) != NoError) {
+			ShowReport ({ L"Не удалось перейти на план этажа — восстановление отменено, зоны не изменены." });
+			return;
+		}
 	}
 	GS::Array<API_Guid> list;
-	ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list);
+	if (ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list) != NoError || list.IsEmpty ()) {
+		ShowReport ({ L"Зоны не найдены — восстановление отменено, зоны не изменены." });
+		return;
+	}
 	std::wstring secPropName;
 	const API_Guid secProp = FindPropertyDef ({ L"Секция №", L"Секция", L"Номер секции" }, secPropName);
 	int secSet = 0, secFromProp = 0;
@@ -3864,15 +3898,16 @@ void DoPylonFinish ()
 			pylonsDone.insert (e.guid);
 			if (!e.isColumn) pylonWalls.insert (e.guid);
 			for (const otd::FinishSeg& s : segs) {
+				const double L = s.Length ();
+				if (!(L > 1e-9)) continue;		// вырожденный сегмент: деление на длину дало бы inf/NaN
 				NewWall nw;
 				nw.floorInd = fl;
 				nw.seg = s;
 				nw.bottomOffset = lo - lev;
 				nw.height = hi - lo;
 				toCreate.push_back (nw);
-				totalLen += s.Length ();
+				totalLen += L;
 				// контур стенки — чтобы соседняя выделенная зона не получила вторую стенку на той же грани
-				const double L = s.Length ();
 				const double nx = (s.by - s.ay) / L * t / 2, ny = -(s.bx - s.ax) / L * t / 2;
 				const otd::Shape sh = { { s.ax - nx, s.ay - ny }, { s.bx - nx, s.by - ny }, { s.bx + nx, s.by + ny }, { s.ax + nx, s.ay + ny } };
 				created.push_back (sh);
@@ -4058,6 +4093,10 @@ void DoArrangeStamps ()
 			const double halfW = (summer ? 12 : 7) * 0.55 * basis / 2;		// «10,8 м²» / «0,7 (2,4) м²»
 			const tep::StampLayout L = tep::LayoutStamp (polys[i], angle, basis, halfW);
 			if (!L.ok) { ++tooSmall; ACAPI_DisposeElemMemoHdls (&memo); continue; }
+			// массивы должны быть ровно 6×6 ([компонент][вид]); иначе индексы поедут и надписи встанут не туда
+			Int32 dx1 = 0, dx2 = 0, dy1 = 0, dy2 = 0;
+			if (!P.Dims ("compoffx", dx1, dx2) || !P.Dims ("compoffy", dy1, dy2) ||
+				dx1 != 6 || dx2 != 6 || dy1 != 6 || dy2 != 6) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
 			std::vector<double> ox = P.Vector ("compoffx"), oy = P.Vector ("compoffy");
 			if (ox.size () < 36 || oy.size () < 36) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
 			// [комп][вид] построчно, 6×6; смещение во всех видах одинаковое
@@ -4255,7 +4294,11 @@ void DoConvertZones ()
 			if (ACAPI_Element_GetHeader (&h) == NoError && h.type.typeID == API_ZoneID) list.Push (n.guid);
 		}
 		selected = !list.IsEmpty ();
-		if (!selected) ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list);
+		if (!selected && ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list) != NoError) list.Clear ();
+	}
+	if (list.IsEmpty ()) {
+		ShowReport ({ L"Зоны не найдены: текущая база — не план этажа или в проекте нет зон. Откройте план и повторите." });
+		return;
 	}
 
 	IO::Location mapLoc;
@@ -4339,7 +4382,7 @@ void DoConvertZones ()
 		}
 	};
 
-	int doneCat = 0, doneStamp = 0, errs = 0, nameLost = 0, pmvSet = 0;
+	int doneCat = 0, doneStamp = 0, errs = 0, nameLost = 0, pmvSet = 0, pmvFailed = 0;
 	GSErrCode firstErr = NoError;
 	if (!plans.empty ()) {
 		ACAPI_CallUndoableCommand (au::FromW (L"Перевести зоны на категории HimeraZone_АСП"), [&] () -> GSErrCode {
@@ -4430,6 +4473,7 @@ void DoConvertZones ()
 								API_Element mask2;
 								ACAPI_ELEMENT_MASK_CLEAR (mask2);
 								if (ACAPI_Element_Change (&el2, &mask2, &m2, APIMemoMask_AddPars, true) == NoError) ++pmvSet;
+								else ++pmvFailed;		// зона осталась без «ПО ПМВ» — надписи могут пропасть
 							}
 						}
 					}
@@ -4455,6 +4499,9 @@ void DoConvertZones ()
 	lines.push_back (L"Категория сменена у " + std::to_wstring (doneCat) + L" зон, маркер заменён на HimeraZone_АСП у " + std::to_wstring (doneStamp) + L" зон.");
 	if (pmvSet > 0)
 		lines.push_back (L"Состав маркера включён «ПО ПМВ» (из панели «[GJS] - Параметры отображения зон») у " + std::to_wstring (pmvSet) + L" зон.");
+	if (pmvFailed > 0)
+		lines.push_back (L"Не удалось включить «ПО ПМВ» у " + std::to_wstring (pmvFailed) +
+						 L" зон — надписи маркера у них могут пропасть: выключите и включите галочку «ПО ПМВ» в параметрах зоны.");
 	if (!oldLibs.empty ()) {
 		std::wstring s;
 		for (const auto& kv : oldLibs) s += (s.empty () ? L"" : L", ") + (kv.first.empty () ? std::wstring (L"(без объекта)") : kv.first) + L" — " + std::to_wstring (kv.second);
@@ -4523,10 +4570,14 @@ void DoMarkerByPmv ()
 			if (ACAPI_Element_GetHeader (&h) == NoError && h.type.typeID == API_ZoneID) list.Push (n.guid);
 		}
 		selected = !list.IsEmpty ();
-		if (!selected) ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list);
+		if (!selected && ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list) != NoError) list.Clear ();
+	}
+	if (list.IsEmpty ()) {
+		ShowReport ({ L"Зоны не найдены: текущая база — не план этажа или в проекте нет зон. Откройте план и повторите." });
+		return;
 	}
 
-	int done = 0, already = 0, refreshed = 0, notOur = 0, hot = 0, errs = 0;
+	int done = 0, already = 0, refreshed = 0, stuck = 0, notOur = 0, hot = 0, errs = 0;
 	GSErrCode firstErr = NoError;
 	ACAPI_CallUndoableCommand (au::FromW (L"Состав маркера зон — по ПМВ"), [&] () -> GSErrCode {
 		// включить/выключить «ПО ПМВ»: 1 — сделано, 0 — нет параметра bypmv (чужой маркер), -1 — ошибка
@@ -4570,7 +4621,7 @@ void DoMarkerByPmv ()
 				// иногда не отрисовываются, пока «ПО ПМВ» не переключить руками)
 				++already;
 				if (setFlag (g, 0) < 0) continue;
-				if (setFlag (g, 1) < 0) continue;
+				if (setFlag (g, 1) < 0) { ++stuck; continue; }		// осталась без «ПО ПМВ» — надписи могут пропасть
 				++refreshed;
 			} else if (setFlag (g, 1) > 0)
 				++done;
@@ -4584,6 +4635,9 @@ void DoMarkerByPmv ()
 	lines.push_back (L"Включено «ПО ПМВ»: " + std::to_wstring (done) + L" зон; было включено: " + std::to_wstring (already) + L".");
 	if (refreshed > 0)
 		lines.push_back (L"Пересчитано (было «по ПМВ» — выключено и включено снова): " + std::to_wstring (refreshed) + L" зон.");
+	if (stuck > 0)
+		lines.push_back (L"Не удалось вернуть «ПО ПМВ» после пересчёта: " + std::to_wstring (stuck) +
+						 L" зон — надписи у них могут пропасть, включите галочку в параметрах маркера вручную (или Ctrl+Z).");
 	if (notOur > 0)
 		lines.push_back (L"Зоны другого объекта (нет параметра bypmv): " + std::to_wstring (notOur) + L" — их маркер не HimeraZone, не менялись.");
 	if (hot > 0) lines.push_back (L"Зоны модулей (копии): " + std::to_wstring (hot) + L" — переключите их в исходном файле или на этаже-источнике.");

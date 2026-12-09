@@ -1,4 +1,4 @@
-﻿// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone (без API Archicad — проверяется тестами).
+// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone (без API Archicad — проверяется тестами).
 //   Квартира = зоны помещений квартир (код категории 1xxx) с одинаковым параметром зоны «Квартира»
 //   (asAddOn_stApartmentCode) в одной секции на одном этаже.
 //   Данные проекта (категории строк ТЭП, округление, значения вручную) — текстовый файл «ТЭП - <проект>.txt».
@@ -41,8 +41,9 @@ struct Config {
 
 const int			kConfigVersion = 6;
 std::wstring		DefaultConfigText ();
-// Обновить файл данных прежней версии (значения по умолчанию прежней версии -> новые); true — текст изменён
-bool				MigrateConfigText (std::wstring& text);
+// Обновить файл данных прежней версии (значения по умолчанию прежней версии -> новые); true — текст изменён.
+// Если строку меняли вручную, версия не поднимается, а причина уходит в warnings.
+bool				MigrateConfigText (std::wstring& text, std::vector<std::wstring>* warnings = nullptr);
 Config				ParseConfig (const std::wstring& text, std::vector<std::wstring>* warnings = nullptr);
 
 // ----------------------------------------------------------------------------- помещения и квартиры

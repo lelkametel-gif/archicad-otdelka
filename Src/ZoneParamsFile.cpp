@@ -1,4 +1,4 @@
-﻿// Файл параметров зон
+// Файл параметров зон
 #include "ZoneParamsFile.hpp"
 
 #include <cstdio>
@@ -36,13 +36,17 @@ static std::wstring Unesc (const std::wstring& s)
 static std::wstring Num (double v)
 {
 	wchar_t b[64];
-	std::swprintf (b, 64, L"%.12g", v);
-	return b;
+	std::swprintf (b, 64, L"%.17g", v);		// round-trip: иначе параметр при каждом восстановлении «меняется»
+	std::wstring s (b);
+	for (wchar_t& c : s) if (c == L',') c = L'.';	// разделитель не должен зависеть от локали
+	return s;
 }
 
 static double ToD (const std::wstring& s)
 {
-	try { return std::stod (s); } catch (...) { return 0; }
+	std::wstring t = s;
+	for (wchar_t& c : t) if (c == L',') c = L'.';
+	try { size_t n = 0; const double v = std::stod (t, &n); return n > 0 ? v : 0; } catch (...) { return 0; }
 }
 
 static std::vector<std::wstring> Split (const std::wstring& s, wchar_t sep)
@@ -66,12 +70,12 @@ std::wstring Write (const std::vector<ZoneRec>& zones, const std::wstring& heade
 		if (!z.catCode.empty () || !z.catName.empty ())
 			out += L"C\t" + Esc (z.catCode) + L"\t" + Esc (z.catName) + L"\n";
 		for (const auto& p : z.pars) {
-			if (p.kind == 's') out += L"S\t" + p.name + L"\t" + Esc (p.str) + L"\n";
-			else if (p.kind == 'n') out += L"N\t" + p.name + L"\t" + Num (p.num) + L"\n";
+			if (p.kind == 's') out += L"S\t" + Esc (p.name) + L"\t" + Esc (p.str) + L"\n";
+			else if (p.kind == 'n') out += L"N\t" + Esc (p.name) + L"\t" + Num (p.num) + L"\n";
 			else {
 				std::wstring v;
 				for (size_t i = 0; i < p.arr.size (); ++i) v += (i ? L";" : L"") + Num (p.arr[i]);
-				out += L"A\t" + p.name + L"\t" + std::to_wstring (p.dim1) + L"\t" + std::to_wstring (p.dim2) + L"\t" + v + L"\n";
+				out += L"A\t" + Esc (p.name) + L"\t" + std::to_wstring (p.dim1) + L"\t" + std::to_wstring (p.dim2) + L"\t" + v + L"\n";
 			}
 		}
 	}
@@ -84,30 +88,37 @@ std::vector<ZoneRec> Read (const std::wstring& text, std::vector<std::wstring>* 
 	std::wistringstream in (text);
 	std::wstring line;
 	int lineNo = 0;
+	bool inZone = false;		// параметры привязываются только к разобранной Z-строке, не к предыдущей зоне
 	while (std::getline (in, line)) {
 		++lineNo;
 		if (!line.empty () && line.back () == L'\r') line.pop_back ();
 		if (!line.empty () && line[0] == 0xFEFF) line.erase (0, 1);
 		if (line.empty () || line[0] == L'#') continue;
 		const auto f = Split (line, L'\t');
-		if (f[0] == L"Z" && f.size () >= 5) {
-			ZoneRec z;
-			z.guid = f[1];
-			z.story = (int) ToD (f[2]);
-			z.number = Unesc (f[3]);
-			z.name = Unesc (f[4]);
-			res.push_back (z);
-		} else if (!res.empty () && f[0] == L"C" && f.size () >= 3) {
+		if (f[0] == L"Z") {
+			inZone = false;
+			if (f.size () >= 5) {
+				ZoneRec z;
+				z.guid = f[1];
+				z.story = (int) ToD (f[2]);
+				z.number = Unesc (f[3]);
+				z.name = Unesc (f[4]);
+				res.push_back (z);
+				inZone = true;
+			} else if (warnings)
+				warnings->push_back (L"Файл параметров зон, строка " + std::to_wstring (lineNo) +
+									 L": у зоны меньше 5 полей — зона и её параметры пропущены.");
+		} else if (inZone && f[0] == L"C" && f.size () >= 3) {
 			res.back ().catCode = Unesc (f[1]);
 			res.back ().catName = Unesc (f[2]);
-		} else if (!res.empty () && f[0] == L"S" && f.size () >= 3) {
-			Par p; p.kind = 's'; p.name = f[1]; p.str = Unesc (f[2]);
+		} else if (inZone && f[0] == L"S" && f.size () >= 3) {
+			Par p; p.kind = 's'; p.name = Unesc (f[1]); p.str = Unesc (f[2]);
 			res.back ().pars.push_back (p);
-		} else if (!res.empty () && f[0] == L"N" && f.size () >= 3) {
-			Par p; p.kind = 'n'; p.name = f[1]; p.num = ToD (f[2]);
+		} else if (inZone && f[0] == L"N" && f.size () >= 3) {
+			Par p; p.kind = 'n'; p.name = Unesc (f[1]); p.num = ToD (f[2]);
 			res.back ().pars.push_back (p);
-		} else if (!res.empty () && f[0] == L"A" && f.size () >= 5) {
-			Par p; p.kind = 'a'; p.name = f[1]; p.dim1 = (int) ToD (f[2]); p.dim2 = (int) ToD (f[3]);
+		} else if (inZone && f[0] == L"A" && f.size () >= 5) {
+			Par p; p.kind = 'a'; p.name = Unesc (f[1]); p.dim1 = (int) ToD (f[2]); p.dim2 = (int) ToD (f[3]);
 			if (!f[4].empty ()) for (const auto& v : Split (f[4], L';')) p.arr.push_back (ToD (v));
 			res.back ().pars.push_back (p);
 		} else if (warnings)

@@ -1,4 +1,4 @@
-﻿// Ведомость отделки помещений — логика без API Archicad
+// Ведомость отделки помещений — логика без API Archicad
 #include "FinishCore.hpp"
 
 #include <algorithm>
@@ -94,6 +94,8 @@ std::wstring FormatNum (double v, int dec)
 	char buf[64];
 	snprintf (buf, sizeof (buf), "%.*f", dec, v);
 	std::string s (buf);
+	// десятичный разделитель зависит от локали процесса: иначе «1080,849» превратится в «10 80,849»
+	for (char& ch : s) if (ch == ',') ch = '.';
 	std::string sign;
 	if (!s.empty () && s[0] == '-') { sign = "-"; s = s.substr (1); }
 	const size_t dot = s.find ('.');
@@ -119,7 +121,10 @@ int RulesVersion (const std::wstring& text)
 	size_t i = p + key.size ();
 	while (i < text.size () && text[i] == L' ') ++i;
 	int v = 0;
-	while (i < text.size () && text[i] >= L'0' && text[i] <= L'9') v = v * 10 + (text[i++] - L'0');
+	while (i < text.size () && text[i] >= L'0' && text[i] <= L'9') {
+		if (v < 100000) v = v * 10 + (text[i] - L'0');		// без переполнения на длинном «Версия правил:»
+		++i;
+	}
 	return v > 0 ? v : 1;
 }
 
@@ -858,6 +863,7 @@ std::vector<FaceRun> ExposedFaces (const Polys& zone, const std::vector<Shape>& 
 	const Shape& sh = shapes[idx];
 	const size_t n = sh.size ();
 	if (n < 3) return res;
+	if (!(step > 1e-9)) return res;		// шаг разбиения задан неверно — иначе деление на ноль и NaN
 	const bool ccw = SignedArea (sh) > 0;
 	auto wins = [&] (size_t o) {
 		const int po = o < prio.size () ? prio[o] : 0, pi = idx < prio.size () ? prio[idx] : 0;
@@ -869,7 +875,9 @@ std::vector<FaceRun> ExposedFaces (const Polys& zone, const std::vector<Shape>& 
 		if (len < step) continue;
 		const double ux = (ex - sx) / len, uy = (ey - sy) / len;
 		const double nx = ccw ? uy : -uy, ny = ccw ? -ux : ux;		// наружная нормаль
-		const int m = (int) std::floor (len / step);
+		const double mf = std::floor (len / step);
+		const int m = mf > 1000000.0 ? 1000000 : (int) mf;			// мусорные координаты — не переполняем int
+		if (m <= 0) continue;
 		const double st = len / m;
 		int runStart = -1;
 		auto flush = [&] (int endK) {
