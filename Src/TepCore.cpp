@@ -1,4 +1,4 @@
-// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone
+﻿// Паспорта квартир и ТЭП жилого дома по зонам HimeraZone
 #include "TepCore.hpp"
 #include "FinishCore.hpp"
 

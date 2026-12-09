@@ -1,4 +1,4 @@
-# Объект зоны HimeraZone_АСП
+﻿# Объект зоны HimeraZone_АСП
 
 `HimeraZone_АСП.xml` — исходник штампа зоны (формат LP_XMLConverter). Сборка: `Собрать HimeraZone_АСП.bat`
 (рядом с xml, нужен Archicad 27) → `HimeraZone_АСП.gsm`.

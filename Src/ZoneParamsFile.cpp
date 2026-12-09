@@ -1,4 +1,4 @@
-// Файл параметров зон
+﻿// Файл параметров зон
 #include "ZoneParamsFile.hpp"
 
 #include <cstdio>

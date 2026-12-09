@@ -1,4 +1,4 @@
-// Минимальная запись книги Excel (.xlsx)
+﻿// Минимальная запись книги Excel (.xlsx)
 #include "XlsxWriter.hpp"
 #include "FinishCore.hpp"
 

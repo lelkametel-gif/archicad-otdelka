@@ -1,4 +1,4 @@
-// Ведомость отделки помещений — логика без API Archicad
+﻿// Ведомость отделки помещений — логика без API Archicad
 #include "FinishCore.hpp"
 
 #include <algorithm>

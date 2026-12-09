@@ -1,4 +1,4 @@
-// Перевод зон чужих категорий на категории HimeraZone_АСП
+﻿// Перевод зон чужих категорий на категории HimeraZone_АСП
 #include "CatMap.hpp"
 #include "FinishCore.hpp"
 

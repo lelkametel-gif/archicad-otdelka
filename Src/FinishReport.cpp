@@ -1,4 +1,4 @@
-// Ведомость отделки -> листы Excel
+﻿// Ведомость отделки -> листы Excel
 #include "FinishReport.hpp"
 
 #include <algorithm>
