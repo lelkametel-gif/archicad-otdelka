@@ -29,11 +29,10 @@ static GSErrCode MenuCommandHandler (const API_MenuParams* menuParams)
 		else if (menuParams->menuItemRef.itemIndex == 8) DoRestoreZoneParams ();
 		else if (menuParams->menuItemRef.itemIndex == 9) DoPylonFinish ();
 		else if (menuParams->menuItemRef.itemIndex == 10) DoPremisesReport ();
-		else if (menuParams->menuItemRef.itemIndex == 11) DoArrangeStamps ();
-		else if (menuParams->menuItemRef.itemIndex == 12) DoUpdateOverrides ();
-		else if (menuParams->menuItemRef.itemIndex == 13) DoConvertZones ();
-		else if (menuParams->menuItemRef.itemIndex == 14) DoMarkerByPmv ();
-		else if (menuParams->menuItemRef.itemIndex == 15) DoResetMarkers ();
+		else if (menuParams->menuItemRef.itemIndex == 11) DoUpdateOverrides ();
+		else if (menuParams->menuItemRef.itemIndex == 12) DoConvertZones ();
+		else if (menuParams->menuItemRef.itemIndex == 13) DoMarkerByPmv ();
+		else if (menuParams->menuItemRef.itemIndex == 14) DoResetMarkers ();
 	}
 	return NoError;
 }

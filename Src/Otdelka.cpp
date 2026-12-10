@@ -4038,127 +4038,6 @@ void DoPremisesReport ()
 }
 
 
-// ============================================================================= расстановка маркеров зон
-// Выделенные зоны HimeraZone_АСП: имя у верхней стены по центру, под ним треугольник номера пола, площадь — в правом
-// нижнем углу (как в томе АР). Маркеры зон вдоль одной стены оказываются на одной высоте. Поворот здания учитывается.
-
-void DoArrangeStamps ()
-{
-	std::vector<API_Guid> zones;
-	{
-		API_SelectionInfo selInfo = {};
-		GS::Array<API_Neig> sel;
-		ACAPI_Selection_Get (&selInfo, &sel, false);
-		BMKillHandle ((GSHandle*) &selInfo.marquee.coords);
-		for (const API_Neig& n : sel) {
-			API_Elem_Head h = {};
-			h.guid = n.guid;
-			if (ACAPI_Element_GetHeader (&h) == NoError && h.type.typeID == API_ZoneID) zones.push_back (n.guid);
-		}
-	}
-	if (zones.empty ()) {
-		ShowReport ({ L"Выделите на плане зоны (рамкой или Ctrl+A при инструменте «Зона») и снова запустите «Расставить маркеры зон»." });
-		return;
-	}
-	double scale = 100;
-	if (ACAPI_Drawing_GetDrawingScale (&scale) != NoError || scale <= 0) scale = 100;
-	// поворот здания — по выделенным зонам
-	std::vector<tep::Room> rr;
-	std::vector<otd::Polys> polys (zones.size ());
-	for (size_t i = 0; i < zones.size (); ++i) {
-		API_ElementMemo memo = {};
-		if (ACAPI_Element_GetMemo (zones[i], &memo, APIMemoMask_Polygon) == NoError) polys[i] = ZonePolys (memo);
-		ACAPI_DisposeElemMemoHdls (&memo);
-		tep::Room r;
-		r.polys = polys[i];
-		rr.push_back (r);
-	}
-	double angle = tep::BuildingAngle (rr);
-	if (std::fabs (angle) < 1e-4) angle = 0;
-	int done = 0, hot = 0, notOur = 0, tooSmall = 0, errs = 0;
-	GSErrCode firstErr = NoError;
-	ACAPI_CallUndoableCommand (au::FromW (L"Расставить маркеры зон"), [&] () -> GSErrCode {
-		for (size_t i = 0; i < zones.size (); ++i) {
-			API_Element el = {};
-			el.header.guid = zones[i];
-			if (ACAPI_Element_Get (&el) != NoError) continue;
-			if (el.header.hotlinkGuid != APINULLGuid) { ++hot; continue; }
-			API_ElementMemo memo = {};
-			if (ACAPI_Element_GetMemo (zones[i], &memo, APIMemoMask_AddPars) != NoError) continue;
-			au::Params P (memo.params);
-			if (!P.Has ("bFreeLayout") || !P.Has ("compoffx") || !P.Has ("compoffy")) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
-			const double textSize = P.Real ("TextSize", 2.3);
-			const double basis = textSize * scale / 1000;
-			const bool summer = P.Real ("koeff", 1) < 0.999;
-			const double halfW = (summer ? 12 : 7) * 0.55 * basis / 2;		// «10,8 м²» / «0,7 (2,4) м²»
-			const tep::StampLayout L = tep::LayoutStamp (polys[i], angle, basis, halfW);
-			if (!L.ok) { ++tooSmall; ACAPI_DisposeElemMemoHdls (&memo); continue; }
-			// массивы должны быть ровно 6×6 ([компонент][вид]); иначе индексы поедут и надписи встанут не туда
-			Int32 dx1 = 0, dx2 = 0, dy1 = 0, dy2 = 0;
-			if (!P.Dims ("compoffx", dx1, dx2) || !P.Dims ("compoffy", dy1, dy2) ||
-				dx1 != 6 || dx2 != 6 || dy1 != 6 || dy2 != 6) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
-			std::vector<double> ox = P.Vector ("compoffx"), oy = P.Vector ("compoffy");
-			if (ox.size () < 36 || oy.size () < 36) { ++notOur; ACAPI_DisposeElemMemoHdls (&memo); continue; }
-			// [комп][вид] построчно, 6×6. В каждом из 6 вариантов расположения — своя раскладка,
-			// чтобы переключение «варианта расположения» в ПМВ действительно меняло вид.
-			// Смещение — {вправо, вверх} вдоль осей здания, в долях basis.
-			struct Off { double r, u; };
-			Off lay[6][6];
-			auto setLay = [&] (int v, int comp, double r, double u) { lay[v][comp - 1] = { r, u }; };
-			// 1: как в томе АР — имя у стены, тип пола под ним, площадь в правом нижнем углу
-			setLay (0, 1, 0, 1.9); setLay (0, 2, 0, 0); setLay (0, 3, L.areaDx / basis, L.areaDy / basis);
-			setLay (0, 4, L.triDx / basis, L.triDy / basis); setLay (0, 5, 0, -4.2); setLay (0, 6, 0, -5.6);
-			// 2: столбик от маркера
-			setLay (1, 1, 0, 1.9); setLay (1, 2, 0, 0); setLay (1, 3, 0, -3.9); setLay (1, 4, 0, -2.1);
-			setLay (1, 5, 0, -5.7); setLay (1, 6, 0, -7.5);
-			// 3: тип пола справа от имени, площадь под именем
-			setLay (2, 1, 0, 1.9); setLay (2, 2, 0, 0); setLay (2, 3, 0, -2.4); setLay (2, 4, 3.0, 0);
-			setLay (2, 5, 0, -4.2); setLay (2, 6, 0, -5.6);
-			// 4: площадь справа, тип пола под площадью
-			setLay (3, 1, 0, 1.9); setLay (3, 2, 0, 0); setLay (3, 3, 4.6, 0); setLay (3, 4, 4.6, -2.1);
-			setLay (3, 5, 0, -4.2); setLay (3, 6, 0, -5.6);
-			// 5: имя и площадь — стопкой влево-вниз от маркера
-			setLay (4, 1, 0, 1.9); setLay (4, 2, 0, 0); setLay (4, 3, -3.0, -3.9); setLay (4, 4, -3.0, -2.1);
-			setLay (4, 5, 0, -4.2); setLay (4, 6, 0, -5.6);
-			// 6: стопка над маркером (имя, тип пола, площадь — вверх)
-			setLay (5, 1, 0, 1.9); setLay (5, 2, 0, 0); setLay (5, 3, 0, 5.2); setLay (5, 4, 0, 3.4);
-			setLay (5, 5, 0, -4.2); setLay (5, 6, 0, -5.6);
-			const double ca = std::cos (angle), sa = std::sin (angle);
-			for (int v = 0; v < 6; ++v)
-				for (int comp = 1; comp <= 6; ++comp) {
-					const double r = lay[v][comp - 1].r * basis, u = lay[v][comp - 1].u * basis;
-					ox[(size_t) ((comp - 1) * 6 + v)] = r * ca - u * sa;		// вправо — вдоль оси здания
-					oy[(size_t) ((comp - 1) * 6 + v)] = r * sa + u * ca;		// вверх — вдоль оси здания
-				}
-			P.SetRealArray ("compoffx", ox, 6, 6);
-			P.SetRealArray ("compoffy", oy, 6, 6);
-			P.SetReal ("bFreeLayout", 1);
-			el.zone.pos.x = L.px;
-			el.zone.pos.y = L.py;
-			API_Element mask;
-			ACAPI_ELEMENT_MASK_CLEAR (mask);
-			ACAPI_ELEMENT_MASK_SET (mask, API_ZoneType, pos);
-			const GSErrCode e = ACAPI_Element_Change (&el, &mask, &memo, APIMemoMask_AddPars, true);
-			if (e == NoError) ++done; else if (errs++ == 0) firstErr = e;
-			ACAPI_DisposeElemMemoHdls (&memo);
-		}
-		return NoError;
-	});
-	std::vector<std::wstring> lines;
-	lines.push_back (L"Расставить маркеры зон: выделено " + std::to_wstring (zones.size ()) + L", расставлено " + std::to_wstring (done) + L".");
-	lines.push_back (L"Имя — у верхней стены по центру, под ним номер пола в треугольнике, площадь — в правом нижнем углу." +
-					 (angle != 0 ? L" Поворот здания " + otd::FormatNum (angle * 180 / 3.14159265358979, 2) + L"° учтён." : std::wstring ()));
-	lines.push_back (L"Заполнены все 6 вариантов расположения: 1 — как в томе АР, 2 — столбик, 3 — тип пола справа, "
-					 L"4 — площадь справа, 5 — стопка слева, 6 — стопка сверху. Переключение — ПМВ, «вариант расположения». "
-					 L"Надписи можно поправить ручками — правка остаётся в текущем варианте.");
-	if (tooSmall > 0) lines.push_back (L"Слишком маленькие или узкие зоны — не тронуты: " + std::to_wstring (tooSmall) + L".");
-	if (notOur > 0) lines.push_back (L"Зоны другого объекта или старой версии HimeraZone_АСП (нет параметра bFreeLayout — обновите объект): " + std::to_wstring (notOur) + L".");
-	if (hot > 0) lines.push_back (L"Копии зон из модулей не меняются: " + std::to_wstring (hot) + L" — расставьте маркеры в исходных зонах модуля.");
-	if (errs > 0) lines.push_back (L"Не удалось изменить: " + std::to_wstring (errs) + L" (код " + std::to_wstring ((int) firstErr) + L"; в Teamwork зоны должны быть зарезервированы).");
-	lines.push_back (L"Надписи можно поправить ручками. Вернуть обычный столбик — в параметрах маркера снять «Надписи расставлены по местам» и нажать сброс положения надписей. Отменить — Ctrl+Z.");
-	ShowReport (lines);
-}
-
 
 // ============================================================================= «Обновить графзамены»
 // Свойства-формулы зоны (код и имя категории, номер пола), все правила и комбинации надстройки:
@@ -4743,6 +4622,6 @@ void DoResetMarkers ()
 	if (notOur > 0) lines.push_back (L"Зоны другого объекта (нет массивов смещений): " + std::to_wstring (notOur) + L" — не менялись.");
 	if (hot > 0) lines.push_back (L"Зоны модулей (копии): " + std::to_wstring (hot) + L" — сбросьте в исходном файле или на этаже-источнике.");
 	if (errs > 0) lines.push_back (L"Не удалось изменить: " + std::to_wstring (errs) + L" зон (код " + std::to_wstring ((int) firstErr) + L"; в Teamwork — зарезервируйте зоны).");
-	lines.push_back (L"Вернуть раскладку — «Расставить маркеры зон» или сдвиньте надписи ручками. Отменить — Ctrl+Z.");
+	lines.push_back (L"Вернуть раскладку — сдвиньте надписи ручками (правка остаётся в текущем варианте расположения). Отменить — Ctrl+Z.");
 	ShowReport (lines);
 }
