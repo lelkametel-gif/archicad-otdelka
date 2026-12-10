@@ -4667,3 +4667,82 @@ void DoMarkerByPmv ()
 	lines.push_back (L"Надписи маркера берутся из панели «[GJS] - Параметры отображения зон» (МВО). Отменить — Ctrl+Z.");
 	ShowReport (lines);
 }
+
+
+// ============================================================================= сброс смещений надписей
+// Выделенные зоны (иначе все): смещения надписей обнуляются во всех 6 вариантах расположения и снимается
+// «Надписи расставлены по местам». Штамп снова показывает столбик — как у нового объекта (в прототипе
+// смещения по умолчанию нулевые). Пригодится, если раскладку когда-то записали не туда.
+void DoResetMarkers ()
+{
+	{
+		API_DatabaseInfo fp = {};
+		fp.typeID = APIWind_FloorPlanID;
+		if (ACAPI_Database_ChangeCurrentDatabase (&fp) != NoError) {
+			ShowReport ({ L"Не удалось перейти на план этажа — команда отменена." });
+			return;
+		}
+	}
+	GS::Array<API_Guid> list;
+	bool selected = false;
+	{
+		API_SelectionInfo selInfo = {};
+		GS::Array<API_Neig> sel;
+		ACAPI_Selection_Get (&selInfo, &sel, false);
+		BMKillHandle ((GSHandle*) &selInfo.coords);
+		for (const API_Neig& n : sel) {
+			API_Elem_Head h = {};
+			h.guid = n.guid;
+			if (ACAPI_Element_GetHeader (&h) == NoError && h.type.typeID == API_ZoneID) list.Push (n.guid);
+		}
+		selected = !list.IsEmpty ();
+		if (!selected && ACAPI_Element_GetElemList (API_ElemType (API_ZoneID), &list) != NoError) list.Clear ();
+	}
+	if (list.IsEmpty ()) {
+		ShowReport ({ L"Зоны не найдены: выделите зоны на плане (или Ctrl+A при инструменте «Зона») и повторите." });
+		return;
+	}
+
+	int done = 0, notOur = 0, hot = 0, errs = 0;
+	GSErrCode firstErr = NoError;
+	ACAPI_CallUndoableCommand (au::FromW (L"Сбросить смещения надписей"), [&] () -> GSErrCode {
+		for (const API_Guid& g : list) {
+			API_Element el = {};
+			el.header.guid = g;
+			if (ACAPI_Element_Get (&el) != NoError) { ++errs; continue; }
+			if (el.header.hotlinkGuid != APINULLGuid) { ++hot; continue; }
+			API_ElementMemo memo = {};
+			if (ACAPI_Element_GetMemo (g, &memo, APIMemoMask_AddPars) != NoError) { ++errs; continue; }
+			au::Params P (memo.params);
+			Int32 d1 = 0, d2 = 0;
+			if (!P.Dims ("compoffx", d1, d2) || d1 != 6 || d2 != 6) {
+				++notOur;
+				ACAPI_DisposeElemMemoHdls (&memo);
+				continue;
+			}
+			const std::vector<double> zero (36, 0.0);
+			P.SetRealArray ("compoffx", zero, 6, 6);
+			P.SetRealArray ("compoffy", zero, 6, 6);
+			if (P.Dims ("startoffx", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("startoffx", zero, 6, 6);
+			if (P.Dims ("startoffy", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("startoffy", zero, 6, 6);
+			P.SetReal ("bFreeLayout", 0);
+			API_Element mask;
+			ACAPI_ELEMENT_MASK_CLEAR (mask);
+			const GSErrCode e = ACAPI_Element_Change (&el, &mask, &memo, APIMemoMask_AddPars, true);
+			if (e != NoError) { if (errs++ == 0) firstErr = e; }
+			else ++done;
+			ACAPI_DisposeElemMemoHdls (&memo);
+		}
+		return NoError;
+	});
+
+	std::vector<std::wstring> lines;
+	lines.push_back (std::wstring (L"Сбросить смещения надписей — ") + (selected ? L"выделенные зоны: " : L"все зоны проекта: ") +
+					 std::to_wstring (list.GetSize ()) + L".");
+	lines.push_back (L"Сброшено: " + std::to_wstring (done) + L" зон — надписи снова столбиком (имя, тип пола, площадь).");
+	if (notOur > 0) lines.push_back (L"Зоны другого объекта (нет массивов смещений): " + std::to_wstring (notOur) + L" — не менялись.");
+	if (hot > 0) lines.push_back (L"Зоны модулей (копии): " + std::to_wstring (hot) + L" — сбросьте в исходном файле или на этаже-источнике.");
+	if (errs > 0) lines.push_back (L"Не удалось изменить: " + std::to_wstring (errs) + L" зон (код " + std::to_wstring ((int) firstErr) + L"; в Teamwork — зарезервируйте зоны).");
+	lines.push_back (L"Вернуть раскладку — «Расставить маркеры зон» или сдвиньте надписи ручками. Отменить — Ctrl+Z.");
+	ShowReport (lines);
+}
