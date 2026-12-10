@@ -4689,7 +4689,7 @@ void DoResetMarkers ()
 		API_SelectionInfo selInfo = {};
 		GS::Array<API_Neig> sel;
 		ACAPI_Selection_Get (&selInfo, &sel, false);
-		BMKillHandle ((GSHandle*) &selInfo.coords);
+		BMKillHandle ((GSHandle*) &selInfo.marquee.coords);
 		for (const API_Neig& n : sel) {
 			API_Elem_Head h = {};
 			h.guid = n.guid;
