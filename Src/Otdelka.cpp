@@ -4600,10 +4600,13 @@ void DoResetMarkers ()
 				continue;
 			}
 			const std::vector<double> zero (36, 0.0);
+			const std::vector<double> kDrag (36, 0.1);		// 0,1 — «надпись на своём месте» (ручка не вырождается)
 			P.SetRealArray ("compoffx", zero, 6, 6);
 			P.SetRealArray ("compoffy", zero, 6, 6);
 			if (P.Dims ("startoffx", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("startoffx", zero, 6, 6);
 			if (P.Dims ("startoffy", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("startoffy", zero, 6, 6);
+			if (P.Dims ("dragx", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("dragx", kDrag, 6, 6);
+			if (P.Dims ("dragy", d1, d2) && d1 == 6 && d2 == 6) P.SetRealArray ("dragy", kDrag, 6, 6);
 			P.SetReal ("bFreeLayout", 0);
 			API_Element mask;
 			ACAPI_ELEMENT_MASK_CLEAR (mask);

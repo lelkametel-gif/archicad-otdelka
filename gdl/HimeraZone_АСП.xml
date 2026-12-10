@@ -20,6 +20,10 @@
 unid = 1
 gs = GLOB_SCALE
 PTM = GLOB_SCALE / 1000
+!!! «Ручка» перетаскивания надписей: параметр dragX/dragY — это расстояние от неподвижной базы до ручки.
+!!! Мерцаемая длина не может быть нулевой (тогда Archicad ручку не рисует), поэтому в параметре хранится
+!!! смещение + kDrag, а на экране надпись стоит в (drag - kDrag). 0,1 м = «надпись на своём месте».
+kDrag = 0.1
 
 err = REQUEST ("Calc_area_unit", "", format_string)
 
@@ -61,7 +65,9 @@ stampPlaced = 0
 for iComp = 1 to 6
 	comp = ordComp[iComp]
 	if bZone[comp] and szone[comp] <> "" then
-		if abs(compOffX[comp][of_mov]) > EPS or abs(compOffY[comp][of_mov]) > EPS then stampPlaced = 1
+		offX = compOffX[comp][of_mov] + dragX[comp][of_mov] - kDrag
+		offY = compOffY[comp][of_mov] + dragY[comp][of_mov] - kDrag
+		if abs(offX) > EPS or abs(offY) > EPS then stampPlaced = 1
 	endif
 next iComp
 
@@ -125,9 +131,9 @@ for iComp=1 to 6  ! Подготовка текстовых блоков с вы
 		if szone[comp] <> "" then
 			if allMarkH < EPS and rr > EPS then curH = rr + basis/4
 			allMarkH = allMarkH + rr * 2 + basis / 2
-			!!! габариты надписи и её сохранённое смещение — для проверки, не наложатся ли надписи друг на друга
-			compX[comp] = compOffX[comp][of_mov]
-			compY[comp] = compOffY[comp][of_mov]
+			!!! габариты надписи и её смещение (drag - kDrag) — для проверки наложения и для ручек
+			compX[comp] = compOffX[comp][of_mov] + dragX[comp][of_mov] - kDrag
+			compY[comp] = compOffY[comp][of_mov] + dragY[comp][of_mov] - kDrag
 			compW[comp] = tbWidth * PTM
 			compH[comp] = rr * 2
 		endif
@@ -171,7 +177,7 @@ for iComp = 1 to 6
 		colY = curH - rr - basis / 2 + rr / 3 *((fZone[comp] = _undotriangle) - (fZone[comp] = _triangle) )
 		curH = curH - rr * 2 - basis / 2
 		compIsFree = 0
-		if abs(compOffX[comp][of_mov]) > EPS or abs(compOffY[comp][of_mov]) > EPS then compIsFree = 1
+		if abs(compX[comp]) > EPS or abs(compY[comp]) > EPS then compIsFree = 1
 		!!! имя, оставленное в (0,0), у расставленной зоны — это «на маркере», а не «в столбик»
 		if comp = 2 and stampPlaced then compIsFree = 1
 		!!! «Надписи расставлены по местам»: каждая по своему смещению, в том числе нулевому
@@ -190,26 +196,27 @@ for iComp = 1 to 6
 			rot2 SYMB_ROTANGLE
 		endif
 		rot2 -SYMB_ROTANGLE ! -----------------Вначале поворачиваем-----------------
-		! - хотспоты смещения X Y надписей (в этом кадре уже учтён сдвиг столбика/треугольника,
-		!   поэтому координаты — сами смещения: ручка стоит ровно на нарисованной надписи)
+		! - хотспоты смещения X Y надписей. База ручки стоит неподвижно (compOffX - kDrag), а «двигающаяся»
+		!   точка — на самой надписи; так длина ручки = dragX и никогда не равна нулю: Archicad ручку рисует
+		!   сразу, без всяких команд, и тянется она от того места, где надпись нарисована.
 		_stPoz = 'место (X) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 
-		hotspot2 0,							compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	1+128,	compOffX[comp][of_mov], _stPoz	:unid = unid + 1
-		hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	2,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
-		hotspot2 -1,						compOffY[comp][of_mov],	unid,	compOffX[comp][of_mov],	3,compOffX[comp][of_mov], _stPoz		:unid = unid + 1
+		hotspot2 compOffX[comp][of_mov] - kDrag,			compY[comp],	unid,	dragX[comp][of_mov],	1+128,	compX[comp], _stPoz	:unid = unid + 1
+		hotspot2 compX[comp],								compY[comp],	unid,	dragX[comp][of_mov],	2,		compX[comp], _stPoz	:unid = unid + 1
+		hotspot2 compOffX[comp][of_mov] - kDrag - 1,		compY[comp],	unid,	dragX[comp][of_mov],	3,		compX[comp], _stPoz	:unid = unid + 1
 		_stPoz = 'место (У) Маркера ' + str(comp,1,0) + ' для Вида ' +str(of_mov,1,0) 		
-		hotspot2 compOffX[comp][of_mov],	0,						unid,	compOffY[comp][of_mov],	1+128,	compOffY[comp][of_mov], _stPoz	:unid = unid + 1
-		hotspot2 compOffX[comp][of_mov],	compOffY[comp][of_mov],	unid,	compOffY[comp][of_mov],	2,compOffY[comp][of_mov], _stPoz		:unid = unid + 1
-		hotspot2 compOffX[comp][of_mov],	-1,						unid,	compOffY[comp][of_mov],	3,compOffY[comp][of_mov], _stPoz		:unid = unid + 1
+		hotspot2 compX[comp],	compOffY[comp][of_mov] - kDrag,			unid,	dragY[comp][of_mov],	1+128,	compY[comp], _stPoz	:unid = unid + 1
+		hotspot2 compX[comp],	compY[comp],							unid,	dragY[comp][of_mov],	2,		compY[comp], _stPoz	:unid = unid + 1
+		hotspot2 compX[comp],	compOffY[comp][of_mov] - kDrag - 1,		unid,	dragY[comp][of_mov],	3,		compY[comp], _stPoz	:unid = unid + 1
 		if compIsFree then
-			add2 compOffX[comp][of_mov],	compOffY[comp][of_mov] ! потом смещаем
+			add2 compX[comp],	compY[comp] ! потом смещаем
 		else
 			!!! в столбике смещение не применяется: иначе «столбик + старое абсолютное смещение» = куча
 			add2 0, 0
 		endif
 		rot2 SYMB_ROTANGLE ! ------------------Отменяем поворот без отмены смещения-------------
 
-		xLin = compOffX[comp][of_mov] - startOffX[comp][of_mov]
-		yLin = compOffY[comp][of_mov] - startOffY[comp][of_mov] + basis
+		xLin = compX[comp] - startOffX[comp][of_mov]
+		yLin = compY[comp] - startOffY[comp][of_mov] + basis
 		lenLin = sqr(xLin^2 + yLin^2)
 		angLin = 90
 		if abs(xLin) > EPS then angLin = atn(yLin/xLin)
@@ -375,9 +382,11 @@ if GLOB_UI_BUTTON_ID=1000 then
 			compoffy[comp][ofmov]=0
 			startoffx[comp][ofmov]=0
 			startoffy[comp][ofmov]=0
+			dragx[comp][ofmov]=0.1		! 0,1 = надпись на своём месте (ручка при этом не вырождается)
+			dragy[comp][ofmov]=0.1
 		next ofmov
 	next comp
-	parameters compoffx=compoffx, compoffy=compoffy, startoffx=startoffx, startoffy=startoffy
+	parameters compoffx=compoffx, compoffy=compoffy, startoffx=startoffx, startoffy=startoffy, dragx=dragx, dragy=dragy
 	!!! и выключаем свободную раскладку: иначе нулевые смещения при включённом флаге дают кучу надписей в точке маркера
 	parameters bFreeLayout = 0
 endif
@@ -1253,6 +1262,94 @@ values "WallDownHighWindow" RANGE [0,ROOM_HEIGHT]
 				<AVal Row="4">0</AVal>
 				<AVal Row="5">0</AVal>
 				<AVal Row="6">0</AVal>
+			</ArrayValues>
+		</Length>
+		<Length Name="dragx">
+			<Description><![CDATA["Ручка смещения Х: 0,1 — надпись на своём месте; тянется мышью"]]></Description>
+			<Flags>
+				<ParFlg_Child/>
+			</Flags>
+			<ArrayValues FirstDimension="6" SecondDimension="6">
+				<AVal Column="1" Row="1">0.1</AVal>
+				<AVal Column="2" Row="1">0.1</AVal>
+				<AVal Column="3" Row="1">0.1</AVal>
+				<AVal Column="4" Row="1">0.1</AVal>
+				<AVal Column="5" Row="1">0.1</AVal>
+				<AVal Column="6" Row="1">0.1</AVal>
+				<AVal Column="1" Row="2">0.1</AVal>
+				<AVal Column="2" Row="2">0.1</AVal>
+				<AVal Column="3" Row="2">0.1</AVal>
+				<AVal Column="4" Row="2">0.1</AVal>
+				<AVal Column="5" Row="2">0.1</AVal>
+				<AVal Column="6" Row="2">0.1</AVal>
+				<AVal Column="1" Row="3">0.1</AVal>
+				<AVal Column="2" Row="3">0.1</AVal>
+				<AVal Column="3" Row="3">0.1</AVal>
+				<AVal Column="4" Row="3">0.1</AVal>
+				<AVal Column="5" Row="3">0.1</AVal>
+				<AVal Column="6" Row="3">0.1</AVal>
+				<AVal Column="1" Row="4">0.1</AVal>
+				<AVal Column="2" Row="4">0.1</AVal>
+				<AVal Column="3" Row="4">0.1</AVal>
+				<AVal Column="4" Row="4">0.1</AVal>
+				<AVal Column="5" Row="4">0.1</AVal>
+				<AVal Column="6" Row="4">0.1</AVal>
+				<AVal Column="1" Row="5">0.1</AVal>
+				<AVal Column="2" Row="5">0.1</AVal>
+				<AVal Column="3" Row="5">0.1</AVal>
+				<AVal Column="4" Row="5">0.1</AVal>
+				<AVal Column="5" Row="5">0.1</AVal>
+				<AVal Column="6" Row="5">0.1</AVal>
+				<AVal Column="1" Row="6">0.1</AVal>
+				<AVal Column="2" Row="6">0.1</AVal>
+				<AVal Column="3" Row="6">0.1</AVal>
+				<AVal Column="4" Row="6">0.1</AVal>
+				<AVal Column="5" Row="6">0.1</AVal>
+				<AVal Column="6" Row="6">0.1</AVal>
+			</ArrayValues>
+		</Length>
+		<Length Name="dragy">
+			<Description><![CDATA["Ручка смещения Y: 0,1 — надпись на своём месте; тянется мышью"]]></Description>
+			<Flags>
+				<ParFlg_Child/>
+			</Flags>
+			<ArrayValues FirstDimension="6" SecondDimension="6">
+				<AVal Column="1" Row="1">0.1</AVal>
+				<AVal Column="2" Row="1">0.1</AVal>
+				<AVal Column="3" Row="1">0.1</AVal>
+				<AVal Column="4" Row="1">0.1</AVal>
+				<AVal Column="5" Row="1">0.1</AVal>
+				<AVal Column="6" Row="1">0.1</AVal>
+				<AVal Column="1" Row="2">0.1</AVal>
+				<AVal Column="2" Row="2">0.1</AVal>
+				<AVal Column="3" Row="2">0.1</AVal>
+				<AVal Column="4" Row="2">0.1</AVal>
+				<AVal Column="5" Row="2">0.1</AVal>
+				<AVal Column="6" Row="2">0.1</AVal>
+				<AVal Column="1" Row="3">0.1</AVal>
+				<AVal Column="2" Row="3">0.1</AVal>
+				<AVal Column="3" Row="3">0.1</AVal>
+				<AVal Column="4" Row="3">0.1</AVal>
+				<AVal Column="5" Row="3">0.1</AVal>
+				<AVal Column="6" Row="3">0.1</AVal>
+				<AVal Column="1" Row="4">0.1</AVal>
+				<AVal Column="2" Row="4">0.1</AVal>
+				<AVal Column="3" Row="4">0.1</AVal>
+				<AVal Column="4" Row="4">0.1</AVal>
+				<AVal Column="5" Row="4">0.1</AVal>
+				<AVal Column="6" Row="4">0.1</AVal>
+				<AVal Column="1" Row="5">0.1</AVal>
+				<AVal Column="2" Row="5">0.1</AVal>
+				<AVal Column="3" Row="5">0.1</AVal>
+				<AVal Column="4" Row="5">0.1</AVal>
+				<AVal Column="5" Row="5">0.1</AVal>
+				<AVal Column="6" Row="5">0.1</AVal>
+				<AVal Column="1" Row="6">0.1</AVal>
+				<AVal Column="2" Row="6">0.1</AVal>
+				<AVal Column="3" Row="6">0.1</AVal>
+				<AVal Column="4" Row="6">0.1</AVal>
+				<AVal Column="5" Row="6">0.1</AVal>
+				<AVal Column="6" Row="6">0.1</AVal>
 			</ArrayValues>
 		</Length>
 		<Boolean Name="bFreeLayout">
